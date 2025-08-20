@@ -131,7 +131,7 @@ func OnChatBotMessageReceived(ctx context.Context, data *chatbot.BotCallbackData
 				}
 
 				logger.GetLogger().Infof("trigger Jenkins for host=%s, version=%s user=%s\n,", host, branchName, data.SenderNick)
-				if err := triggerJenkins(host, branchName, data.SenderNick); err != nil {
+				if err := triggerJenkins(host, branchName,version, data.SenderNick); err != nil {
 					replyText = fmt.Sprintf("🚨 构建失败: %v", err)
 				} else {
 					replyText = fmt.Sprintf("✅ 触发构建成功\n- host=%s\n- version=%s", host, version)

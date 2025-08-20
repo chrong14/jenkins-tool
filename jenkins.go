@@ -87,7 +87,7 @@ func triggerJenkinsBuild(jenkinsURL, jobName, token, user, apiToken string, para
 	return nil
 }
 
-func triggerJenkins(host string, branchName string, userID string) error {
+func triggerJenkins(host string, branchName string, version string, userID string) error {
 	u, err := url.Parse(host)
 	if err != nil {
 		return fmt.Errorf("非法host")
@@ -110,6 +110,7 @@ func triggerJenkins(host string, branchName string, userID string) error {
 	cfg.Jenkins.Params["custom_host"] = host
 	cfg.Jenkins.Params["user_id"] = userID
 	cfg.Jenkins.Params["branch_input"] = branchName
+	cfg.Jenkins.Params["server_version"] = version
 
 	fmt.Printf("读取 Jenkins 配置成功: %+v\n", cfg.Jenkins)
 
