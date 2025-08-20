@@ -1,0 +1,7 @@
+jenkins.yaml
+branch.yaml
+com.eagleyun.macdingtalk
+
+.idea
+.*.sw*
+.DS_Store

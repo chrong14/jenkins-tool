@@ -1,0 +1,20 @@
+# github.com/google/uuid v1.3.0
+## explicit
+github.com/google/uuid
+# github.com/gorilla/websocket v1.5.0
+## explicit; go 1.12
+github.com/gorilla/websocket
+# github.com/open-dingtalk/dingtalk-stream-sdk-go v0.9.1
+## explicit; go 1.18
+github.com/open-dingtalk/dingtalk-stream-sdk-go/card
+github.com/open-dingtalk/dingtalk-stream-sdk-go/chatbot
+github.com/open-dingtalk/dingtalk-stream-sdk-go/client
+github.com/open-dingtalk/dingtalk-stream-sdk-go/event
+github.com/open-dingtalk/dingtalk-stream-sdk-go/handler
+github.com/open-dingtalk/dingtalk-stream-sdk-go/logger
+github.com/open-dingtalk/dingtalk-stream-sdk-go/payload
+github.com/open-dingtalk/dingtalk-stream-sdk-go/plugin
+github.com/open-dingtalk/dingtalk-stream-sdk-go/utils
+# gopkg.in/yaml.v3 v3.0.1
+## explicit
+gopkg.in/yaml.v3
