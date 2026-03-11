@@ -3,12 +3,10 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"io/ioutil"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 // CrumbIssuer 返回结构
@@ -17,22 +15,12 @@ type CrumbResponse struct {
 	Crumb             string `json:"crumb"`
 }
 
-type JenkinsConfig struct {
-	URL      string            `yaml:"url"`
-	JobName  string            `yaml:"job_name"`
-	Token    string            `yaml:"token"`
-	User     string            `yaml:"user"`
-	APIToken string            `yaml:"api_token"`
-	Params   map[string]string `yaml:"params"`
-}
-
-type JConfig struct {
-	Jenkins JenkinsConfig `yaml:"jenkins"`
-}
-
 // 获取 Jenkins crumb
 func getJenkinsCrumb(jenkinsURL, user, apiToken string) (*CrumbResponse, error) {
-	req, _ := http.NewRequest("GET", fmt.Sprintf("%s/crumbIssuer/api/json", jenkinsURL), nil)
+	req, err := http.NewRequest("GET", fmt.Sprintf("%s/crumbIssuer/api/json", jenkinsURL), nil)
+	if err != nil {
+		return nil, err
+	}
 	req.SetBasicAuth(user, apiToken)
 
 	client := &http.Client{}
@@ -42,10 +30,21 @@ func getJenkinsCrumb(jenkinsURL, user, apiToken string) (*CrumbResponse, error) 
 	}
 	defer resp.Body.Close()
 
-	body, _ := ioutil.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("获取 crumb 失败, status=%d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+
 	var crumb CrumbResponse
 	if err := json.Unmarshal(body, &crumb); err != nil {
 		return nil, err
+	}
+	if crumb.CrumbRequestField == "" || crumb.Crumb == "" {
+		return nil, fmt.Errorf("获取 crumb 失败, empty crumb")
 	}
 	return &crumb, nil
 }
@@ -56,20 +55,20 @@ func triggerJenkinsBuild(jenkinsURL, jobName, token, user, apiToken string, para
 	if err != nil {
 		return fmt.Errorf("获取 crumb 失败: %v", err)
 	}
-	fmt.Printf("获取crumb成功,%v:%v\n", crumb.CrumbRequestField, crumb.Crumb)
-	// 构建参数
+
 	data := url.Values{}
-	for k, v := range params {
-		data.Set(k, v)
+	for key, value := range params {
+		data.Set(key, value)
 	}
 
 	buildURL := fmt.Sprintf("%s/job/%s/buildWithParameters?token=%s", jenkinsURL, jobName, token)
-	req, _ := http.NewRequest("POST", buildURL, strings.NewReader(data.Encode()))
+	req, err := http.NewRequest("POST", buildURL, strings.NewReader(data.Encode()))
+	if err != nil {
+		return err
+	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set(crumb.CrumbRequestField, crumb.Crumb)
 	req.SetBasicAuth(user, apiToken)
-
-	fmt.Printf("地址:%v\n", req.URL.String())
 
 	client := &http.Client{}
 	resp, err := client.Do(req)
@@ -79,15 +78,18 @@ func triggerJenkinsBuild(jenkinsURL, jobName, token, user, apiToken string, para
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
-		ioutil.ReadAll(resp.Body)
+		body, _ := io.ReadAll(resp.Body)
+		if len(body) > 0 {
+			return fmt.Errorf("jenkins 构建失败, status=%d, body=%s", resp.StatusCode, strings.TrimSpace(string(body)))
+		}
 		return fmt.Errorf("jenkins 构建失败, status=%d", resp.StatusCode)
 	}
 
-	fmt.Println("Jenkins 构建触发成功 ✅")
+	fmt.Println("Jenkins 构建触发成功")
 	return nil
 }
 
-func triggerJenkins(host string, branchName string, version string, userID string) error {
+func triggerJenkins(host string, version string, userID string, cfg *BConfig, versionConfig VersionConfig) error {
 	u, err := url.Parse(host)
 	if err != nil {
 		return fmt.Errorf("非法host")
@@ -98,33 +100,35 @@ func triggerJenkins(host string, branchName string, version string, userID strin
 		return fmt.Errorf("非法host")
 	}
 
-	data, err := ioutil.ReadFile("jenkins.yaml")
-	if err != nil {
-		return fmt.Errorf("配置错误")
-	}
-	var cfg JConfig
-	if err := yaml.Unmarshal(data, &cfg); err != nil {
-		return fmt.Errorf("配置错误")
+	targetConfig, ok := cfg.Branchs.Targets[versionConfig.Target]
+	if !ok {
+		return fmt.Errorf("构建目标不存在")
 	}
 
-	cfg.Jenkins.Params["custom_host"] = host
-	cfg.Jenkins.Params["user_id"] = userID
-	cfg.Jenkins.Params["branch_input"] = branchName
-	cfg.Jenkins.Params["server_version"] = version
+	params := cloneParams(cfg.Branchs.Jenkins.Params)
+	params["custom_host"] = host
+	params["user_id"] = userID
+	params["branch_input"] = versionConfig.Branch
+	params["server_version"] = version
 
-	fmt.Printf("读取 Jenkins 配置成功: %+v\n", cfg.Jenkins)
-
-	// 调用触发 Jenkins 函数
 	if err := triggerJenkinsBuild(
-		cfg.Jenkins.URL,
-		cfg.Jenkins.JobName,
-		cfg.Jenkins.Token,
-		cfg.Jenkins.User,
-		cfg.Jenkins.APIToken,
-		cfg.Jenkins.Params,
+		cfg.Branchs.Jenkins.URL,
+		targetConfig.JobName,
+		targetConfig.Token,
+		cfg.Branchs.Jenkins.User,
+		cfg.Branchs.Jenkins.APIToken,
+		params,
 	); err != nil {
 		fmt.Printf("%v\n", err.Error())
 		return fmt.Errorf("构建失败")
 	}
 	return nil
+}
+
+func cloneParams(params map[string]string) map[string]string {
+	cloned := make(map[string]string, len(params)+4)
+	for key, value := range params {
+		cloned[key] = value
+	}
+	return cloned
 }

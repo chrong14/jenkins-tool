@@ -3,10 +3,10 @@ package main
 import (
 	"context"
 	"fmt"
-	"io/ioutil"
 	"log"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 
 	"github.com/open-dingtalk/dingtalk-stream-sdk-go/card"
@@ -26,10 +26,29 @@ type ChatMessage struct {
 	SenderStaffId string `json:"senderStaffId"`
 }
 
+type JenkinsConfig struct {
+	URL      string            `yaml:"url"`
+	User     string            `yaml:"user"`
+	APIToken string            `yaml:"api_token"`
+	Params   map[string]string `yaml:"params"`
+}
+
+type TargetConfig struct {
+	JobName string `yaml:"job_name"`
+	Token   string `yaml:"token"`
+}
+
+type VersionConfig struct {
+	Branch string `yaml:"branch"`
+	Target string `yaml:"target"`
+}
+
 type BranchConfig struct {
-	ClientID     string            `yaml:"client_id"`
-	ClientSecret string            `yaml:"client_sec"`
-	SupportList  map[string]string `yaml:"support_list"`
+	ClientID     string                   `yaml:"client_id"`
+	ClientSecret string                   `yaml:"client_sec"`
+	Jenkins      JenkinsConfig            `yaml:"jenkins"`
+	Targets      map[string]TargetConfig  `yaml:"targets"`
+	SupportList  map[string]VersionConfig `yaml:"support_list"`
 }
 
 type BConfig struct {
@@ -45,20 +64,25 @@ func usage() string {
 }
 
 func supportList() string {
-	yamlData, err := ioutil.ReadFile("branch.yaml")
+	cfg, err := parseConfig()
 	if err != nil {
 		return "内部配置错误"
 	}
-	var cfg BConfig
-	if err := yaml.Unmarshal(yamlData, &cfg); err != nil {
-		return "内部配置错误"
+
+	versions := make([]string, 0, len(cfg.Branchs.SupportList))
+	for version := range cfg.Branchs.SupportList {
+		versions = append(versions, version)
 	}
-	var s = "**支持的管控版本**:\n\n"
-	// 获取所有 key
-	for k := range cfg.Branchs.SupportList {
-		s = s + k + "\n\n"
+	sort.Strings(versions)
+
+	var builder strings.Builder
+	builder.WriteString("**支持的管控版本**:\n\n")
+	for _, version := range versions {
+		builder.WriteString(version)
+		builder.WriteString("\n\n")
 	}
-	return s
+
+	return builder.String()
 }
 
 func parseConfig() (*BConfig, error) {
@@ -66,12 +90,47 @@ func parseConfig() (*BConfig, error) {
 	if err != nil {
 		return nil, err
 	}
+
 	var cfg BConfig
 	if err = yaml.Unmarshal(yamlData, &cfg); err != nil {
 		return nil, err
 	}
 
+	if err = cfg.validate(); err != nil {
+		return nil, err
+	}
+
 	return &cfg, nil
+}
+
+func (cfg *BConfig) validate() error {
+	branchs := cfg.Branchs
+	if branchs.ClientID == "" || branchs.ClientSecret == "" {
+		return fmt.Errorf("client credentials are required")
+	}
+	if branchs.Jenkins.URL == "" || branchs.Jenkins.User == "" || branchs.Jenkins.APIToken == "" {
+		return fmt.Errorf("jenkins url/user/api_token are required")
+	}
+	if len(branchs.Targets) == 0 {
+		return fmt.Errorf("at least one jenkins target is required")
+	}
+	for name, target := range branchs.Targets {
+		if target.JobName == "" || target.Token == "" {
+			return fmt.Errorf("target %s job_name/token are required", name)
+		}
+	}
+	if len(branchs.SupportList) == 0 {
+		return fmt.Errorf("support_list is required")
+	}
+	for version, versionConfig := range branchs.SupportList {
+		if versionConfig.Branch == "" || versionConfig.Target == "" {
+			return fmt.Errorf("support_list %s branch/target are required", version)
+		}
+		if _, ok := branchs.Targets[versionConfig.Target]; !ok {
+			return fmt.Errorf("support_list %s target %s not found", version, versionConfig.Target)
+		}
+	}
+	return nil
 }
 
 /**
@@ -81,9 +140,7 @@ func parseConfig() (*BConfig, error) {
 
 // 简单的应答机器人实现
 // usage 信息
-
 func OnChatBotMessageReceived(ctx context.Context, data *chatbot.BotCallbackDataModel) ([]byte, error) {
-
 	content := strings.TrimSpace(data.Text.Content)
 	logger.GetLogger().Infof("msg received: [%s]\n", content)
 	chatbotReplier := chatbot.NewChatbotReplier()
@@ -105,12 +162,12 @@ func OnChatBotMessageReceived(ctx context.Context, data *chatbot.BotCallbackData
 			}
 
 			var host, version string
-			for _, t := range tokens[1:] {
-				v := strings.TrimSpace(t)
-				if strings.HasPrefix(v, "host:") {
-					host = strings.TrimPrefix(v, "host:")
-				} else if strings.HasPrefix(v, "server:") {
-					version = strings.TrimPrefix(v, "server:")
+			for _, token := range tokens[1:] {
+				value := strings.TrimSpace(token)
+				if strings.HasPrefix(value, "host:") {
+					host = strings.TrimPrefix(value, "host:")
+				} else if strings.HasPrefix(value, "server:") {
+					version = strings.TrimPrefix(value, "server:")
 				}
 			}
 
@@ -118,23 +175,20 @@ func OnChatBotMessageReceived(ctx context.Context, data *chatbot.BotCallbackData
 			if host == "" || version == "" {
 				replyText = "❌ 参数格式错误\n\n" + usage()
 			} else {
-				var cfg *BConfig
-				var err error
-				if cfg, err = parseConfig(); err != nil {
+				cfg, err := parseConfig()
+				if err != nil {
 					replyText = "❌ 内部配置错误\n\n"
 					break
 				}
 
-				branchName := ""
-				if branch, ok := cfg.Branchs.SupportList[version]; ok {
-					branchName = branch
-				} else {
+				versionConfig, ok := cfg.Branchs.SupportList[version]
+				if !ok {
 					replyText = "❌ 不支持的管控版本\n\n" + supportList()
 					break
 				}
 
-				logger.GetLogger().Infof("trigger Jenkins for host=%s, version=%s user=%s\n,", host, branchName, data.SenderNick)
-				if err := triggerJenkins(host, branchName, version, data.SenderNick); err != nil {
+				logger.GetLogger().Infof("trigger Jenkins for host=%s, version=%s branch=%s target=%s user=%s\n", host, version, versionConfig.Branch, versionConfig.Target, data.SenderNick)
+				if err := triggerJenkins(host, version, data.SenderNick, cfg, versionConfig); err != nil {
 					replyText = fmt.Sprintf("🚨 构建失败: %v", err)
 				} else {
 					replyText = fmt.Sprintf("✅ 触发构建成功\n- host=%s\n- version=%s", host, version)
@@ -209,8 +263,8 @@ func StartFileServer(dir string, port int) error {
 
 func main() {
 	logger.SetLogger(logger.NewStdTestLoggerWithDebug())
-	var clientID = ""
-	var clientSecret = ""
+	var clientID string
+	var clientSecret string
 	if cfg, err := parseConfig(); err != nil {
 		logger.GetLogger().Infof("配置错误: branch.yaml")
 		os.Exit(1)
@@ -243,5 +297,6 @@ func main() {
 
 	go StartFileServer("/Users/eagleyun/.jenkins/jobs/yunshu-mac-custom/builds", 8088)
 	go StartFileServer("/Users/eagleyun/.jenkins/jobs/YUNSHU_MAC/builds", 9009)
+	go StartFileServer("/Users/eagleyun/.jenkins/jobs/Yunshu-macos-new-custom/builds", 10001)
 	select {}
 }
