@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io/ioutil"
+	"log"
+	"net/http"
 	"os"
 	"strings"
 
@@ -104,10 +106,11 @@ func OnChatBotMessageReceived(ctx context.Context, data *chatbot.BotCallbackData
 
 			var host, version string
 			for _, t := range tokens[1:] {
-				if strings.HasPrefix(t, "host:") {
-					host = strings.TrimPrefix(t, "host:")
-				} else if strings.HasPrefix(t, "server:") {
-					version = strings.TrimPrefix(t, "server:")
+				v := strings.TrimSpace(t)
+				if strings.HasPrefix(v, "host:") {
+					host = strings.TrimPrefix(v, "host:")
+				} else if strings.HasPrefix(v, "server:") {
+					version = strings.TrimPrefix(v, "server:")
 				}
 			}
 
@@ -131,7 +134,7 @@ func OnChatBotMessageReceived(ctx context.Context, data *chatbot.BotCallbackData
 				}
 
 				logger.GetLogger().Infof("trigger Jenkins for host=%s, version=%s user=%s\n,", host, branchName, data.SenderNick)
-				if err := triggerJenkins(host, branchName,version, data.SenderNick); err != nil {
+				if err := triggerJenkins(host, branchName, version, data.SenderNick); err != nil {
 					replyText = fmt.Sprintf("🚨 构建失败: %v", err)
 				} else {
 					replyText = fmt.Sprintf("✅ 触发构建成功\n- host=%s\n- version=%s", host, version)
@@ -184,6 +187,26 @@ func OnCardCallbackReceived(ctx context.Context, request *card.CardRequest) (*ca
 	return response, nil
 }
 
+// StartFileServer 启动一个 HTTP 服务器共享指定目录
+func StartFileServer(dir string, port int) error {
+	mux := http.NewServeMux()
+
+	fs := http.FileServer(http.Dir(dir))
+	mux.Handle("/", http.StripPrefix("/", fs))
+
+	addr := fmt.Sprintf("0.0.0.0:%d", port)
+
+	log.Printf("📁 Serving directory: %s", dir)
+	log.Printf("🚀 Listening on: http://localhost:%d", port)
+
+	server := &http.Server{
+		Addr:    addr,
+		Handler: mux,
+	}
+
+	return server.ListenAndServe()
+}
+
 func main() {
 	logger.SetLogger(logger.NewStdTestLoggerWithDebug())
 	var clientID = ""
@@ -218,5 +241,7 @@ func main() {
 
 	defer cli.Close()
 
+	go StartFileServer("/Users/eagleyun/.jenkins/jobs/yunshu-mac-custom/builds", 8088)
+	go StartFileServer("/Users/eagleyun/.jenkins/jobs/YUNSHU_MAC/builds", 9009)
 	select {}
 }
