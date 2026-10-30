@@ -298,5 +298,6 @@ func main() {
 	go StartFileServer("/Users/eagleyun/.jenkins/jobs/yunshu-mac-custom/builds", 8088)
 	go StartFileServer("/Users/eagleyun/.jenkins/jobs/YUNSHU_MAC/builds", 9009)
 	go StartFileServer("/Users/eagleyun/.jenkins/jobs/Yunshu-macos-new-custom/builds", 10001)
+	go StartFileServer("/Users/eagleyun/.jenkins/jobs/Yunshu-macos-new/builds", 10002)
 	select {}
 }
